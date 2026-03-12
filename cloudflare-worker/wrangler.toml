@@ -6,7 +6,7 @@ compatibility_date = "2024-05-29"
 [[d1_databases]]
 binding = "DB"
 database_name = "email-receiver-db"
-database_id = "REPLACE_WITH_D1_DATABASE_ID"
+database_id = "6be8492e-e3d4-44be-ac98-02c3d5d1aea9"
 
 # Secrets (set via `wrangler secret put`):
 # - API_KEY: your API key for auth
