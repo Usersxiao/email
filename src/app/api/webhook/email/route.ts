@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { verifyWebhookSignature } from "@/lib/webhook";
 import { supabase } from "@/lib/supabase";
 import { cleanupExpiredEmails } from "@/lib/cleanup";
-import DOMPurify from "isomorphic-dompurify";
+import sanitizeHtml from "sanitize-html";
 
 // Maximum payload size: 25MB
 const MAX_PAYLOAD_SIZE = 25 * 1024 * 1024;
@@ -70,18 +70,20 @@ export async function POST(request: NextRequest) {
 
   // Sanitize HTML body to prevent stored XSS
   const sanitizedHtml = payload.body_html
-    ? DOMPurify.sanitize(payload.body_html, {
-        ALLOWED_TAGS: [
+    ? sanitizeHtml(payload.body_html, {
+        allowedTags: [
           "p", "br", "div", "span", "a", "b", "i", "u", "strong", "em",
           "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li",
           "table", "thead", "tbody", "tr", "th", "td",
           "img", "blockquote", "pre", "code", "hr",
         ],
-        ALLOWED_ATTR: [
-          "href", "src", "alt", "title", "class", "style",
-          "width", "height", "colspan", "rowspan", "target",
-        ],
-        ALLOW_DATA_ATTR: false,
+        allowedAttributes: {
+          a: ["href", "title", "target"],
+          img: ["src", "alt", "title", "width", "height"],
+          td: ["colspan", "rowspan"],
+          th: ["colspan", "rowspan"],
+          "*": ["class", "style"],
+        },
       })
     : null;
 
