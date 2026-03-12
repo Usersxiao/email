@@ -57,6 +57,8 @@ Set environment variables in Vercel dashboard:
 - `SUPABASE_SERVICE_ROLE_KEY`
 - `API_KEY`
 - `WEBHOOK_SECRET`
+- `CRON_SECRET`
+- `EMAIL_TTL_SECONDS` (default: `60`)
 
 ### 5. Deploy Cloudflare Email Worker
 

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { verifyWebhookSignature } from "@/lib/webhook";
 import { supabase } from "@/lib/supabase";
+import { cleanupExpiredEmails } from "@/lib/cleanup";
 import DOMPurify from "isomorphic-dompurify";
 
 // Maximum payload size: 25MB
@@ -143,6 +144,11 @@ export async function POST(request: NextRequest) {
       }
     }
   }
+
+  // Lazy cleanup: fire-and-forget, do not block the response
+  cleanupExpiredEmails().catch((err) =>
+    console.error("Background cleanup error:", err)
+  );
 
   return NextResponse.json({ success: true, id: email.id }, { status: 200 });
 }
