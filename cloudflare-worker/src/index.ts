@@ -46,7 +46,18 @@ function validateApiKey(request: Request, env: Env): boolean {
 
 async function cleanupExpired(db: D1Database, ttl: number): Promise<void> {
   const cutoff = new Date(Date.now() - ttl * 1000).toISOString();
+  // Single DELETE with cascade handles attachments too
   await db.prepare("DELETE FROM emails WHERE received_at < ?").bind(cutoff).run();
+}
+
+// Keep a fetch-triggered cleanup for API calls (runs ~1% of the time)
+async function maybeCleanup(env: Env): Promise<void> {
+  const ttl = parseInt(env.EMAIL_TTL_SECONDS || "60", 10);
+  if (ttl > 0 && Math.random() < 0.05) {
+    await cleanupExpired(env.DB, ttl).catch((err) =>
+      console.error("Cleanup error:", err)
+    );
+  }
 }
 
 // ─── Email Handler ──────────────────────────────────────────
@@ -115,9 +126,9 @@ async function handleEmail(
     }
   }
 
-  // Lazy cleanup
+  // Lazy cleanup: only run ~1% of the time to save D1 row writes
   const ttl = parseInt(env.EMAIL_TTL_SECONDS || "60", 10);
-  if (ttl > 0) {
+  if (ttl > 0 && Math.random() < 0.01) {
     await cleanupExpired(env.DB, ttl).catch((err) =>
       console.error("Cleanup error:", err)
     );
@@ -150,6 +161,9 @@ async function handleRequest(
   if (!validateApiKey(request, env)) {
     return unauthorizedResponse(env);
   }
+
+  // Lazy cleanup on API requests too
+  await maybeCleanup(env);
 
   // GET /api/emails — list emails
   if (path === "/api/emails" && request.method === "GET") {
