@@ -1,143 +1,325 @@
 # Email Receiver
 
-A self-hosted email receiving system built with **Cloudflare Email Routing**, **Next.js** (Vercel), and **Supabase**.
+免费邮件接收系统，基于 **Cloudflare Email Routing + Workers + D1** 和 **Vercel (Next.js)**。
 
-## Architecture
+## 架构
 
 ```
-Internet → MX → Cloudflare Email Routing → Email Worker → Webhook → Vercel API → Supabase
-                                                                                     ↓
-                                                        Web Dashboard ← REST API ← PostgreSQL
+发件方 → MX → Cloudflare Email Routing → Email Worker → D1 数据库
+                                              ↓
+                              Worker HTTP API (REST)
+                                              ↓
+                         Vercel Dashboard (Next.js 前端)
 ```
 
-## Features
+## 特性
 
-- **Catch-all email receiving** — any address at your domain
-- **REST API** — list, read, delete emails with API Key auth
-- **Web Dashboard** — minimal inbox UI with search and pagination
-- **Attachment support** — stored in Supabase Storage
-- **Security** — HMAC webhook verification, HTML sanitization, timing-safe auth
+- **Catch-all 收件** — 域名下任意地址均可接收
+- **REST API** — 列表、查详情、删除、下载附件
+- **Web Dashboard** — 收件箱 UI，支持搜索和分页
+- **附件支持** — base64 存储在 D1
+- **自动清理** — 邮件 60 秒后自动删除（可配置）
+- **免费额度** — 每天约 99,000 封，每月约 300 万封
 
-## Quick Start
+## 技术栈
 
-### 1. Supabase Setup
+| 组件 | 技术 |
+|------|------|
+| 邮件接收 | Cloudflare Email Routing + Workers |
+| 数据库 | Cloudflare D1 (SQLite) |
+| API | Cloudflare Workers (fetch handler) |
+| Dashboard | Next.js (App Router, TypeScript, Tailwind CSS) |
+| Dashboard 托管 | Vercel |
 
-1. Create a project at [supabase.com](https://supabase.com)
-2. Run the SQL migration in `supabase/migrations/001_create_tables.sql` via the SQL Editor
-3. Create a Storage bucket named `email-attachments` (private)
-4. Copy the project URL and service role key
+## 项目结构
 
-### 2. Generate Secrets
+```
+├── cloudflare-worker/           # Cloudflare Worker（收邮件 + API）
+│   ├── src/index.ts             # email handler + REST API
+│   ├── schema.sql               # D1 建表 SQL
+│   └── wrangler.toml            # Worker 配置
+├── src/                         # Next.js Dashboard
+│   ├── app/
+│   │   ├── api/                 # 代理路由（转发到 Worker API）
+│   │   │   ├── emails/          # 邮件列表/详情/附件
+│   │   │   └── auth/            # 登录/登出
+│   │   ├── emails/[id]/         # 邮件详情页
+│   │   ├── login/               # 登录页
+│   │   └── page.tsx             # 收件箱首页
+│   ├── components/              # UI 组件
+│   ├── lib/                     # 工具库（auth, worker-api）
+│   └── middleware.ts            # 路由保护
+├── .github/workflows/           # GitHub Actions 自动部署 Worker
+└── .env.local.example           # 环境变量模板
+```
+
+---
+
+## 部署教程
+
+### 前提条件
+
+- 一个域名，已绑定到 Cloudflare（DNS 托管）
+- GitHub 账号
+- Vercel 账号（免费）
+- Cloudflare 账号（免费）
+
+### 第 1 步：生成 API Key
 
 ```bash
-# API Key (for REST API and dashboard login)
 node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
-
-# Webhook Secret (shared between CF Worker and Vercel)
-node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 ```
 
-### 3. Configure Environment
+记下生成的值，后面多处要用（Worker Secret + Vercel 环境变量 + Dashboard 登录密码）。
 
-```bash
-cp .env.local.example .env.local
-# Edit .env.local with your values
-```
+### 第 2 步：创建 Cloudflare D1 数据库
 
-### 4. Deploy Next.js to Vercel
+1. 进入 [Cloudflare Dashboard](https://dash.cloudflare.com)
+2. 左侧菜单 → **Storage & Databases** → **D1 SQL Database** → **Create**
+3. 名称：`email-receiver-db`，位置选 Automatic
+4. 创建后，复制 **Database ID**
+5. 进入数据库 → **Console** 标签 → 粘贴 `cloudflare-worker/schema.sql` 内容 → Execute
 
-```bash
-npm install
-npm run build     # verify locally
-vercel deploy     # or connect via Git
-```
+### 第 3 步：配置并部署 Worker
 
-Set environment variables in Vercel dashboard:
-- `SUPABASE_URL`
-- `SUPABASE_SERVICE_ROLE_KEY`
-- `API_KEY`
-- `WEBHOOK_SECRET`
-- `CRON_SECRET`
-- `EMAIL_TTL_SECONDS` (default: `60`)
+1. 编辑 `cloudflare-worker/wrangler.toml`，将 `database_id` 替换为你的 D1 Database ID
 
-### 5. Deploy Cloudflare Email Worker
-
+2. 安装依赖并部署：
 ```bash
 cd cloudflare-worker
 npm install
-wrangler secret put WEBHOOK_URL    # https://your-app.vercel.app/api/webhook/email
-wrangler secret put WEBHOOK_SECRET # same as Vercel's WEBHOOK_SECRET
-wrangler deploy
+npx wrangler login     # 浏览器授权
+npx wrangler deploy    # 部署 Worker
 ```
 
-### 6. Configure Cloudflare Email Routing
-
-1. Go to Cloudflare Dashboard → Your Domain → Email → Email Routing
-2. Enable Email Routing (MX records are auto-configured)
-3. Go to **Email Workers** tab → create a route:
-   - Match: `*` (catch-all)
-   - Action: Send to Worker → `email-worker`
-
-## REST API
-
-All API endpoints require `x-api-key` header.
-
-### List Emails
-```
-GET /api/emails?page=1&limit=20&is_read=false&search=keyword&to=user@example.com&from=sender@example.com&since=2024-01-01
+3. 添加 Worker Secret：
+```bash
+npx wrangler secret put API_KEY
+# 输入第 1 步生成的 API Key
 ```
 
-### Get Email Detail
+4. 部署后记下 Worker URL，类似：`https://email-worker.xxx.workers.dev`
+
+### 第 4 步：配置 Email Routing
+
+1. Cloudflare Dashboard → 你的域名 → **Email** → **Email Routing**
+2. 启用 Email Routing（自动配置 MX 记录）
+3. 切到 **电子邮件 Workers** 标签 → 新建路由：
+   - 匹配：`*`（Catch-all）
+   - 动作：Send to Worker → `email-worker`
+
+### 第 5 步：部署 Vercel Dashboard
+
+1. Fork 或推送代码到 GitHub
+2. 在 [Vercel](https://vercel.com) 导入 GitHub 仓库
+3. 设置环境变量：
+
+| 变量名 | 值 |
+|--------|------|
+| `WORKER_API_URL` | `https://email-worker.xxx.workers.dev`（你的 Worker URL） |
+| `API_KEY` | 第 1 步生成的 API Key |
+
+4. 部署完成后，访问 Vercel 分配的域名即可使用 Dashboard
+
+### 第 6 步（可选）：GitHub Actions 自动部署 Worker
+
+1. GitHub 仓库 → Settings → Secrets → 添加 `CLOUDFLARE_API_TOKEN`
+2. Token 在 Cloudflare Dashboard → My Profile → API Tokens → Create Token → Edit Cloudflare Workers
+3. 之后每次 push `cloudflare-worker/` 目录的改动会自动部署
+
+---
+
+## API 文档
+
+**Base URL：** `https://email-worker.xxx.workers.dev`（你的 Worker URL）
+
+**认证方式：** 所有请求需携带 `x-api-key` 请求头。
+
+```
+x-api-key: 你的API_KEY
+```
+
+---
+
+### 列出邮件
+
+```
+GET /api/emails
+```
+
+**查询参数：**
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| `to` | string | 按收件地址精确过滤 |
+| `from` | string | 按发件地址精确过滤 |
+| `search` | string | 按主题模糊搜索 |
+| `is_read` | `true` / `false` | 按已读/未读过滤 |
+| `since` | ISO 8601 | 只返回此时间之后的邮件 |
+| `page` | number | 页码（默认 1） |
+| `limit` | number | 每页数量（默认 20，最大 100） |
+
+**示例：**
+
+```bash
+# 列出所有邮件
+curl -H "x-api-key: YOUR_KEY" https://email-worker.xxx.workers.dev/api/emails
+
+# 按收件地址过滤
+curl -H "x-api-key: YOUR_KEY" "https://email-worker.xxx.workers.dev/api/emails?to=test@example.com"
+
+# 搜索 + 分页
+curl -H "x-api-key: YOUR_KEY" "https://email-worker.xxx.workers.dev/api/emails?search=verification&limit=5"
+```
+
+**响应：**
+
+```json
+{
+  "emails": [
+    {
+      "id": "uuid",
+      "message_id": "<xxx@mail.example.com>",
+      "from_address": "sender@example.com",
+      "from_name": "Sender Name",
+      "to_address": "receiver@yourdomain.com",
+      "subject": "Email Subject",
+      "is_read": false,
+      "received_at": "2026-03-12T10:31:22.712Z",
+      "created_at": "2026-03-12 10:31:22"
+    }
+  ],
+  "pagination": {
+    "page": 1,
+    "limit": 20,
+    "total": 42,
+    "total_pages": 3
+  }
+}
+```
+
+---
+
+### 获取邮件详情
+
 ```
 GET /api/emails/:id
 ```
 
-### Delete Email
+自动标记为已读。返回完整邮件内容（含 body_text、body_html、headers、attachments）。
+
+**示例：**
+
+```bash
+curl -H "x-api-key: YOUR_KEY" https://email-worker.xxx.workers.dev/api/emails/uuid-here
+```
+
+**响应：**
+
+```json
+{
+  "id": "uuid",
+  "message_id": "<xxx@mail.example.com>",
+  "from_address": "sender@example.com",
+  "from_name": "Sender Name",
+  "to_address": "receiver@yourdomain.com",
+  "subject": "Email Subject",
+  "body_text": "Plain text content...",
+  "body_html": "<html>HTML content...</html>",
+  "headers": {
+    "from": "sender@example.com",
+    "to": "receiver@yourdomain.com",
+    "subject": "Email Subject"
+  },
+  "is_read": true,
+  "received_at": "2026-03-12T10:31:22.712Z",
+  "attachments": [
+    {
+      "id": "att-uuid",
+      "filename": "document.pdf",
+      "content_type": "application/pdf",
+      "size": 102400,
+      "created_at": "2026-03-12 10:31:22"
+    }
+  ]
+}
+```
+
+---
+
+### 删除邮件
+
 ```
 DELETE /api/emails/:id
 ```
 
-### Download Attachment
+**示例：**
+
+```bash
+curl -X DELETE -H "x-api-key: YOUR_KEY" https://email-worker.xxx.workers.dev/api/emails/uuid-here
+```
+
+**响应：**
+
+```json
+{ "success": true }
+```
+
+---
+
+### 下载附件
+
 ```
 GET /api/emails/:id/attachments/:attachmentId
 ```
 
-## Project Structure
+返回附件二进制内容，Content-Type 为附件原始类型。
 
-```
-├── cloudflare-worker/          # Cloudflare Email Worker
-│   ├── src/index.ts            # Email event handler
-│   └── wrangler.toml
-├── src/
-│   ├── app/
-│   │   ├── api/
-│   │   │   ├── webhook/email/  # Webhook receiver
-│   │   │   ├── emails/         # REST API
-│   │   │   └── auth/           # Login/logout
-│   │   ├── emails/[id]/        # Email detail page
-│   │   ├── login/              # Login page
-│   │   └── page.tsx            # Inbox dashboard
-│   ├── components/             # UI components
-│   ├── lib/                    # Utilities (auth, supabase, webhook)
-│   └── middleware.ts           # Route protection
-└── supabase/migrations/        # Database schema
+**示例：**
+
+```bash
+curl -H "x-api-key: YOUR_KEY" -o document.pdf \
+  https://email-worker.xxx.workers.dev/api/emails/uuid/attachments/att-uuid
 ```
 
-## Tech Stack
+---
 
-| Component | Technology |
-|---|---|
-| Email Reception | Cloudflare Email Routing + Workers |
-| Backend/Frontend | Next.js 14+ (App Router, TypeScript) |
-| Hosting | Vercel |
-| Database | Supabase PostgreSQL |
-| Storage | Supabase Storage |
-| UI | Tailwind CSS |
+## 配置项
 
-To learn more about Next.js, take a look at the following resources:
+### Worker 环境变量（wrangler.toml [vars]）
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+| 变量 | 默认值 | 说明 |
+|------|--------|------|
+| `EMAIL_TTL_SECONDS` | `60` | 邮件保留时间（秒），0 = 不自动删除 |
+| `ALLOWED_ORIGIN` | `*` | CORS 允许的 Dashboard 域名 |
+
+### Worker Secrets（wrangler secret put）
+
+| Secret | 说明 |
+|--------|------|
+| `API_KEY` | API 认证密钥 |
+
+### Vercel 环境变量
+
+| 变量 | 说明 |
+|------|------|
+| `WORKER_API_URL` | Worker 的完整 URL |
+| `API_KEY` | 同 Worker 的 API_KEY |
+
+---
+
+## 免费额度
+
+| 资源 | 免费限制 | 说明 |
+|------|---------|------|
+| CF Email Routing | 无限 | 邮件接收不限量 |
+| CF Worker 请求 | 100,000 次/天 | 收邮件 + API 查询共享 |
+| D1 行写入 | 100,000 行/天 | 每封邮件约 1.01 行（优化后） |
+| D1 行读取 | 5,000,000 行/天 | 不是瓶颈 |
+| D1 存储 | 5 GB | 60s 自动清理，不积压 |
+| Vercel | 100,000 次/天 | 仅 Dashboard 使用 |
+
+**实际上限：每天约 99,000 封，每月约 300 万封。**
 
 You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
 
