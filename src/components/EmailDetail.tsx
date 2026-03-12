@@ -36,12 +36,6 @@ export function EmailDetail({ email }: { email: EmailData }) {
     try {
       const res = await fetch(`/api/emails/${email.id}`, {
         method: "DELETE",
-        headers: {
-          "x-api-key": document.cookie
-            .split("; ")
-            .find((c) => c.startsWith("api_key="))
-            ?.split("=")[1] || "",
-        },
       });
       if (res.ok) {
         router.push("/");

@@ -1,8 +1,28 @@
 import { cookies } from "next/headers";
 import { redirect, notFound } from "next/navigation";
 import Link from "next/link";
-import { supabase } from "@/lib/supabase";
+import { workerFetch } from "@/lib/worker-api";
 import { EmailDetail } from "@/components/EmailDetail";
+
+interface EmailData {
+  id: string;
+  message_id: string | null;
+  from_address: string;
+  from_name: string | null;
+  to_address: string;
+  subject: string | null;
+  body_text: string | null;
+  body_html: string | null;
+  headers: Record<string, string> | null;
+  is_read: boolean;
+  received_at: string;
+  attachments: {
+    id: string;
+    filename: string;
+    content_type: string;
+    size: number;
+  }[];
+}
 
 export default async function EmailDetailPage({
   params,
@@ -24,26 +44,11 @@ export default async function EmailDetailPage({
     notFound();
   }
 
-  // Fetch email
-  const { data: email, error } = await supabase
-    .from("emails")
-    .select("*")
-    .eq("id", id)
-    .single();
-
-  if (error || !email) {
+  let email: EmailData;
+  try {
+    email = await workerFetch<EmailData>(`/api/emails/${id}`);
+  } catch {
     notFound();
-  }
-
-  // Fetch attachments
-  const { data: attachments } = await supabase
-    .from("attachments")
-    .select("id, filename, content_type, size, created_at")
-    .eq("email_id", id);
-
-  // Mark as read
-  if (!email.is_read) {
-    await supabase.from("emails").update({ is_read: true }).eq("id", id);
   }
 
   return (
@@ -60,13 +65,7 @@ export default async function EmailDetailPage({
       </header>
 
       <main className="max-w-4xl mx-auto px-4 py-6">
-        <EmailDetail
-          email={{
-            ...email,
-            is_read: true,
-            attachments: attachments || [],
-          }}
-        />
+        <EmailDetail email={email} />
       </main>
     </div>
   );

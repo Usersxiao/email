@@ -1,6 +1,6 @@
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { supabase } from "@/lib/supabase";
+import { workerFetch } from "@/lib/worker-api";
 import { EmailList } from "@/components/EmailList";
 
 interface SearchParams {
@@ -8,6 +8,27 @@ interface SearchParams {
   search?: string;
   to?: string;
   is_read?: string;
+}
+
+interface Email {
+  id: string;
+  message_id: string | null;
+  from_address: string;
+  from_name: string | null;
+  to_address: string;
+  subject: string | null;
+  is_read: boolean;
+  received_at: string;
+}
+
+interface EmailListResponse {
+  emails: Email[];
+  pagination: {
+    page: number;
+    limit: number;
+    total: number;
+    total_pages: number;
+  };
 }
 
 export default async function InboxPage({
@@ -24,28 +45,30 @@ export default async function InboxPage({
 
   const params = await searchParams;
   const page = Math.max(1, parseInt(params.page || "1", 10));
-  const limit = 20;
-  const offset = (page - 1) * limit;
 
-  // Build query
-  let query = supabase
-    .from("emails")
-    .select(
-      "id, message_id, from_address, from_name, to_address, subject, is_read, received_at",
-      { count: "exact" }
-    );
+  // Build query params for Worker API
+  const queryParams: Record<string, string> = {
+    page: String(page),
+    limit: "20",
+  };
+  if (params.to) queryParams.to = params.to;
+  if (params.is_read) queryParams.is_read = params.is_read;
+  if (params.search) queryParams.search = params.search;
 
-  if (params.to) query = query.eq("to_address", params.to);
-  if (params.is_read === "true") query = query.eq("is_read", true);
-  else if (params.is_read === "false") query = query.eq("is_read", false);
-  if (params.search) query = query.ilike("subject", `%${params.search}%`);
+  let emails: Email[] = [];
+  let total = 0;
+  let totalPages = 0;
 
-  query = query
-    .order("received_at", { ascending: false })
-    .range(offset, offset + limit - 1);
-
-  const { data: emails, count } = await query;
-  const totalPages = Math.ceil((count || 0) / limit);
+  try {
+    const data = await workerFetch<EmailListResponse>("/api/emails", {
+      params: queryParams,
+    });
+    emails = data.emails;
+    total = data.pagination.total;
+    totalPages = data.pagination.total_pages;
+  } catch (err) {
+    console.error("Failed to fetch emails from Worker:", err);
+  }
 
   return (
     <div className="min-h-screen bg-background">
@@ -54,7 +77,7 @@ export default async function InboxPage({
           <h1 className="text-xl font-bold">📬 Inbox</h1>
           <div className="flex items-center gap-4">
             <span className="text-sm text-muted-foreground">
-              {count || 0} emails
+              {total} emails
             </span>
             <form action="/api/auth/logout" method="POST">
               <button

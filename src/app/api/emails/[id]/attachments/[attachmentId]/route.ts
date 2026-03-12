@@ -1,55 +1,35 @@
 import { NextRequest, NextResponse } from "next/server";
-import { validateApiKey } from "@/lib/auth";
-import { supabase } from "@/lib/supabase";
+import { validateApiKey, validateApiKeyCookie } from "@/lib/auth";
+
+const WORKER_API_URL = process.env.WORKER_API_URL || "";
+const API_KEY = process.env.API_KEY || "";
 
 export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ id: string; attachmentId: string }> }
 ) {
-  const authError = validateApiKey(request);
-  if (authError) return authError;
+  // Accept both API key header and cookie auth (for dashboard)
+  const headerAuth = validateApiKey(request);
+  const cookieAuth = validateApiKeyCookie(request);
+  if (headerAuth && !cookieAuth) return headerAuth;
 
   const { id, attachmentId } = await params;
 
-  // Validate UUID format
-  const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-  if (!uuidRegex.test(id) || !uuidRegex.test(attachmentId)) {
-    return NextResponse.json({ error: "Invalid ID" }, { status: 400 });
+  const res = await fetch(
+    `${WORKER_API_URL}/api/emails/${encodeURIComponent(id)}/attachments/${encodeURIComponent(attachmentId)}`,
+    { headers: { "x-api-key": API_KEY } }
+  );
+
+  if (!res.ok) {
+    const data = await res.json();
+    return NextResponse.json(data, { status: res.status });
   }
 
-  // Fetch attachment metadata
-  const { data: attachment, error } = await supabase
-    .from("attachments")
-    .select("*")
-    .eq("id", attachmentId)
-    .eq("email_id", id)
-    .single();
-
-  if (error || !attachment) {
-    return NextResponse.json(
-      { error: "Attachment not found" },
-      { status: 404 }
-    );
-  }
-
-  // Download file from storage
-  const { data: fileData, error: downloadError } = await supabase.storage
-    .from("email-attachments")
-    .download(attachment.storage_path);
-
-  if (downloadError || !fileData) {
-    return NextResponse.json(
-      { error: "Failed to download attachment" },
-      { status: 500 }
-    );
-  }
-
-  const buffer = await fileData.arrayBuffer();
-
+  const buffer = await res.arrayBuffer();
   return new NextResponse(buffer, {
     headers: {
-      "Content-Type": attachment.content_type || "application/octet-stream",
-      "Content-Disposition": `attachment; filename="${encodeURIComponent(attachment.filename)}"`,
+      "Content-Type": res.headers.get("Content-Type") || "application/octet-stream",
+      "Content-Disposition": res.headers.get("Content-Disposition") || "attachment",
       "Content-Length": String(buffer.byteLength),
     },
   });
