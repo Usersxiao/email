@@ -1,0 +1,12 @@
+name = "email-worker"
+main = "src/index.ts"
+compatibility_date = "2024-05-29"
+
+# Secrets (set via `wrangler secret put`):
+# - WEBHOOK_URL: https://your-app.vercel.app/api/webhook/email
+# - WEBHOOK_SECRET: your-generated-webhook-secret
+
+# Email routing binding
+# After deploying, configure Email Routing in Cloudflare dashboard:
+# 1. Go to Email > Email Routing > Email Workers
+# 2. Create a route: catch-all (*) → this worker
